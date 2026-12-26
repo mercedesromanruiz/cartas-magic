@@ -13,13 +13,10 @@ concurrency:
   group: pages
   cancel-in-progress: false
 jobs:
-  publicar:
+  preparar:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.pages.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Precios de Card Kingdom
         # Si MTGJSON falla, la app se publica igual, sin esos precios
         continue-on-error: true
@@ -29,8 +26,16 @@ jobs:
           mkdir _sitio
           cp -r index.html *.js styles.css manifest.webmanifest fonts icons vendor _sitio/
           if [ -d precios ]; then cp -r precios _sitio/; fi
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: _sitio
+  # En un trabajo aparte, para que GitHub ya tenga disponible el paquete cuando empieza
+  publicar:
+    needs: preparar
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
       - id: pages
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
