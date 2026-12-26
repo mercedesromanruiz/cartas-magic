@@ -42,7 +42,7 @@ const vision=(()=>{
     }
     return ll/N<.45?0:s/N;
   }
-  // Devuelve hasta tres cuadriláteros [si, sd, id, ii] en fracciones de la imagen, del más al menos probable
+  // Devuelve hasta cinco cuadriláteros [si, sd, id, ii] en fracciones de la imagen, del más al menos probable
   function buscar(img){
     const {V,H,w,h}=bordes(img),vs=rectas(V,w,h,true).sort((a,b)=>a.a-b.a),hs=rectas(H,w,h,false).sort((a,b)=>a.a-b.a),cs=[];
     const cruce=(v,z)=>{const y=(z.a+z.t*(v.a-v.t*h/2-w/2))/(1-z.t*v.t);return [v.a+v.t*(y-h/2),y]};
@@ -60,7 +60,7 @@ const vision=(()=>{
       }
     }
     cs.sort((a,b)=>b.v-a.v);const out=[];
-    for(const c of cs){if(out.every(o=>c.q.some((p,i)=>Math.hypot(p[0]-o[i][0],p[1]-o[i][1])>w*.02)))out.push(c.q);if(out.length>=3)break}
+    for(const c of cs){if(out.every(o=>c.q.some((p,i)=>Math.hypot(p[0]-o[i][0],p[1]-o[i][1])>w*.02)))out.push(c.q);if(out.length>=5)break}
     return out.map(q=>q.map(([x,y])=>[x/w,y/h]));
   }
   // Agranda (o reduce) un cuadrilátero respecto a sus propios lados
@@ -120,5 +120,7 @@ const nombres=(()=>{
     if(p.join('').length<6&&o[0].s<.99)return null;
     return {...o[0],dudoso:o[0].s<.99&&!!o[1]&&o[0].s-o[1].s<.06};
   }
-  return {listo,mejor};
+  // Todos los nombres de una carta a partir del inglés
+  async function de(en){const D=await listo();return D?D.t.filter((_,i)=>D.en[i]===en):[]}
+  return {listo,mejor,de};
 })();

@@ -1,7 +1,7 @@
 // Guarda la app en el dispositivo para que funcione sin conexión.
 // Al cambiar cualquier archivo de la app, sube VERSION para que se actualice.
 // Las cachés se comparten con otras apps del mismo dominio: aquí solo se tocan las que empiezan por "cartas-".
-const VERSION = 'cartas-v2', OCR = 'cartas-ocr-1';
+const VERSION = 'cartas-v3', OCR = 'cartas-ocr-1';
 const ARCHIVOS = ['./', 'index.html', 'styles.css', 'datos.js', 'sync.js', 'app.js', 'vision.js', 'escaner.js', 'nombres.json', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png',
   'fonts/alegreya-latin-700-normal.woff2', 'fonts/alegreya-latin-800-normal.woff2',

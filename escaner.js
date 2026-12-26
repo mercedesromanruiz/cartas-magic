@@ -101,7 +101,7 @@ async function identificar(nombre,pie,sets,m){
     const en=new Set((r?.data||[]).map(x=>x.set+'/'+x.collector_number)),q=eds.filter(e=>en.has(e.set+'/'+e.num));
     if(q.length)({f,claro}=elegir(q,pie,sets));
   }
-  return {f,idioma,seguro:claro&&sim>=.85};
+  return {f,idioma,seguro:claro&&sim>=(pie.duda?.98:.85)};
 }
 
 /* ---------- lector de texto ---------- */
@@ -140,11 +140,31 @@ const ocr=(()=>{
   }
   const leerTitulo=async(carta,y,al,psm,claro)=>{const n=titulo(await texto(franja(carta,.055,y,.73,al,Math.round(1120*al),claro),psm)),m=n.t.length>=3?await nombres.mejor(n.t):null;return {...n,m,p:m?m.s:n.c/200}};
   // Prueba las posiciones posibles de la carta hasta que el título coincide con una carta que existe
+  // Lee el pie de la carta. En un montón asoman los pies de las cartas de debajo: solo vale el que corresponde al título leído.
+  async function leerPies(vistas,m,sets,titulo){
+    let resto=null,n=0;const datos=p=>(p.set?2:0)+(p.num?1:0)+(p.total?1:0)+(p.ano?1:0);
+    for(const [x,y,an,al,alto] of [[.03,.920,.48,.065,130],[.02,.890,.52,.105,200]])for(const c of vistas){
+      if(n++>=10)return resto||leerPie('',sets);
+      const p=leerPie((await texto(franja(c,x,y,an,al,alto),6)).text,sets);
+      if(p.set&&p.num){
+        if(!m||m.s<.86)return p;
+        const f=await porNumero(p.set,p.num).catch(()=>null);
+        const en=f?.n.split(' // ')[0];if(en===m.en)return p;
+        // Título leído a medias que casualmente es el nombre de otra carta
+        if(f&&(await nombres.de(en)).some(n=>parecido(titulo,n)>=.5))return p;
+        // El número puede tener una cifra mal leída, pero de otra carta no sirve ni la edición
+        if(f){if(!resto||!datos(resto))resto={...p,num:'',total:0,lang:p.lang,set:p.set,duda:true};continue}
+        p.num='';
+      }
+      if(!resto||resto.duda||datos(p)>datos(resto))if(datos(p)||!resto)resto=p;
+    }
+    return resto;
+  }
   function leer(foto,zona){
     const p=cola.then(async()=>{
       const qs=vision.buscar(foto),pos=[];
-      for(const q of qs.slice(0,1))pos.push(q,vision.ampliar(q,.045,.04,.045,.085));
-      pos.push(...qs.slice(1));if(zona)pos.push(zona);
+      for(const q of qs.slice(0,2))pos.push(q,vision.ampliar(q,.045,.04,.045,.085));
+      pos.push(...qs.slice(2));if(zona)pos.push(zona);
       let mejor=null;const vistas=[];
       const prueba=async(carta,q,...a)=>{const r=await leerTitulo(carta,...a);if(!mejor||r.p>mejor.p)mejor={...r,carta,q};return mejor.p>=.86};
       let ok=false;
@@ -153,9 +173,12 @@ const ocr=(()=>{
       // Quizá la carta está del revés
       if(!ok&&(!mejor||mejor.p<.72))for(const [c,q] of vistas.slice(0,2))if(await prueba(vision.girar180(c),q,.038,.068,7))break;
       const {carta,q,t,m}=mejor;
-      let pie=(await texto(franja(carta,.03,.920,.48,.065,130),6)).text;
+      // El título y el pie no siempre se leen bien con el mismo recorte
+      const otras=pos.filter(z=>z!==q).slice(0,4).map(z=>()=>vistas.find(v=>v[1]===z)?.[0]||vision.enderezar(foto,z)),sets=await listaEdiciones();
+      let pie=await leerPies([carta],m,sets,t);
       // En las cartas antiguas el número y el año van centrados
-      if(!/\d\s*\/\s*\d|(EN|ES|SP)\b/.test(pie.toUpperCase()))pie+='\n'+(await texto(franja(carta,.06,.905,.88,.07,150),6)).text;
+      if(!pie.set&&!pie.num&&!pie.ano)pie=leerPie((await texto(franja(carta,.06,.905,.88,.07,150),6)).text,sets);
+      if(!(pie.set&&pie.num)&&!pie.ano&&!(pie.num&&pie.total)){const mas=await leerPies(otras.map(f=>f()),m,sets,t);if(mas.set&&mas.num||!pie.set&&!pie.num)pie=mas}
       return {pie,nombre:t,m,carta,q,vista:qs.length>0};
     });
     cola=p.catch(()=>{});return p;
@@ -170,7 +193,7 @@ const escaner=(()=>{
   const guarda=o=>ls.set('escaner',{...op(),...o});
   let flujo=null,vid=null,reloj=0,previo=null,quieto=0,movido=0,armado=true,vigilia=null,audio=null,turno=0;
   const guia=()=>({...DEF,...ls.get('guia',{})});
-  let ultima=null,cambio=false; // imagen de la última carta capturada, y si algo se ha movido desde entonces
+  let ultima=null,cambio=false,tMov=0,tArm=0,tCap=0;const temblor=[]; // imagen de la última carta capturada, y si algo se ha movido desde entonces
   let zona=null; // dónde estaba la última carta, en fracciones del vídeo
   const leidas=[];
   const lienzo=document.createElement('canvas');
@@ -202,8 +225,10 @@ const escaner=(()=>{
   function zonaGuia(){const m=medidas(),a=m.x/m.W,b=m.y/m.H,c=(m.x+m.w)/m.W,d=(m.y+m.h)/m.H,ps=[[a,b],[c,b],[c,d],[a,d]].map(alFoto),xs=ps.map(p=>p[0]),ys=ps.map(p=>p[1]),[i,j,k,l]=[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)];return [[i,j],[k,j],[k,l],[i,l]]}
   function contorno(q){const e=$('hallada');if(!e)return;e.innerHTML=q?`<polygon points="${q.map(p=>alVideo(p).map(v=>(v*100).toFixed(2)).join()).join(' ')}"/>`:'';$('guia').classList.toggle('tenue',!!q)}
   function muestra(){
-    const m=zona||medidas();lienzo.width=42;lienzo.height=42;const k=lienzo.getContext('2d',{willReadFrequently:true});
-    k.drawImage(vid,m.x,m.y,m.w,m.h,0,0,42,42);const p=k.getImageData(0,0,42,42).data,o=new Float32Array(1764);
+    const m=zona||medidas(),k=lienzo.getContext('2d',{willReadFrequently:true});
+    // Se reduce en dos pasos para promediar los detalles finos: si no, un temblor mínimo del móvil parece movimiento
+    if(lienzo.width!==210){lienzo.width=lienzo.height=210}
+    k.imageSmoothingEnabled=true;k.imageSmoothingQuality='high';k.drawImage(vid,m.x,m.y,m.w,m.h,0,0,210,210);k.drawImage(lienzo,0,0,210,210,0,0,42,42);const p=k.getImageData(0,0,42,42).data,o=new Float32Array(1764);
     let s=0;for(let i=0;i<1764;i++){o[i]=(p[i*4]*77+p[i*4+1]*150+p[i*4+2]*29)/256;s+=o[i]}
     s/=1764;let v=0;for(let i=0;i<1764;i++){o[i]-=s;v+=o[i]*o[i]}
     return {o,desv:Math.sqrt(v/1764)};
@@ -213,16 +238,25 @@ const escaner=(()=>{
     if(!flujo||vid.readyState<2||document.hidden)return;
     const m=muestra();
     const dif=(a,b)=>{let d=0;for(let i=0;i<1764;i++)d+=Math.abs(a.o[i]-b.o[i]);return d/1764};
-    const armar=()=>{if(armado)return;armado=true;if(op().auto)estado('Esperando a que la carta se quede quieta…')};
+    const t=Date.now(),armar=()=>{if(armado)return;armado=true;tArm=t;if(op().auto)estado('Carta nueva…')};
     if(previo){
       const d=dif(m,previo);
-      if(d>7){quieto=0;cambio=true;contorno(null);if(++movido>=2)armar()}
-      else if(d<3){
-        quieto++;movido=0;
+      // El temblor habitual de este móvil en este soporte marca a partir de cuánto cuenta como movimiento
+      temblor.push(d);if(temblor.length>21)temblor.shift();
+      const tope=Math.min(14,Math.max(7,2.5*[...temblor].sort((a,b)=>a-b)[temblor.length>>1]));
+      if(d>tope){quieto=0;tMov=t;cambio=true;contorno(null);if(++movido>=2)armar()}
+      else{
+        movido=0;quieto=d<3?quieto+1:0;
         // Si la carta ha caído tan rápido que casi no se vio el movimiento, se nota porque la imagen ya no es la misma
-        if(!armado&&cambio&&ultima&&quieto>=3&&dif(m,ultima)>7)armar();
-      }else quieto=0;
-      if(op().auto&&armado&&quieto>=4&&m.desv>14){armado=false;capturar()}
+        if(!armado&&cambio&&ultima&&t-tMov>350&&dif(m,ultima)>tope)armar();
+      }
+      // Lo normal es esperar a que esté quieta, pero un temblor suave o la cámara enfocando no deben bloquear la captura
+      if(op().auto&&armado&&(quieto>=4||t-tMov>700||(t-Math.max(tArm,tCap)>3500&&d<14))){
+        armado=false;
+        // Misma imagen en el mismo sitio: solo ha pasado la mano por delante
+        if(ultima&&dif(m,ultima)<2.2){cambio=false;estado('Sigue la misma carta. Si es otra copia, pulsa Capturar.','ok')}
+        else{tCap=t;capturar()}
+      }
     }
     if(!armado&&!ultima&&!cambio)ultima=m;
     previo=m;
@@ -240,7 +274,7 @@ const escaner=(()=>{
     const sigue=()=>t===turno&&leidas.includes(l);
     try{
       const [{pie,nombre,m,carta,q,vista},sets]=await Promise.all([ocr.leer(foto,zg),listaEdiciones()]);
-      const r=await identificar(nombre,leerPie(pie,sets),sets,m);
+      const r=await identificar(nombre,pie,sets,m);
       if(!leidas.includes(l))return;
       l.leido=nombre;
       if(!r){
@@ -315,7 +349,7 @@ const escaner=(()=>{
       await ocr.listo();
       if(!flujo)return;
       nombres.listo();zona=null;contorno(null);
-      previo=null;quieto=0;armado=true;clearInterval(reloj);reloj=setInterval(vigilar,120);
+      previo=null;quieto=0;armado=true;ultima=null;cambio=false;tMov=tArm=Date.now();clearInterval(reloj);reloj=setInterval(vigilar,120);
       estado(o.auto?'Pon una carta delante de la cámara':'Coloca una carta y pulsa Capturar');
       for(const b of document.querySelectorAll('[data-cam]'))b.hidden=false;
       try{vigilia=await navigator.wakeLock?.request('screen')}catch{}
