@@ -1,0 +1,16 @@
+{
+  "id": "./",
+  "name": "Mis cartas Magic",
+  "short_name": "Mis cartas",
+  "description": "Biblioteca de cartas, mazos y precios, con escáner.",
+  "lang": "es",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#14201d",
+  "theme_color": "#14201d",
+  "icons": [
+    {"src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+    {"src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}
+  ]
+}

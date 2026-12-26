@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.scryfall.com https://api.github.com; img-src 'self' data: blob: https://*.scryfall.io https://*.scryfall.com; media-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Mis cartas Magic</title>
+<meta name="description" content="Tu biblioteca de cartas Magic, tus mazos y sus precios, con escáner.">
+<meta name="theme-color" content="#14201d">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Mis cartas">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/favicon-32.png" sizes="32x32">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<nav aria-label="Secciones">
+  <a href="#biblioteca"><svg viewBox="0 0 24 24"><rect x="3.5" y="4" width="7" height="9.5" rx="1"/><rect x="13.5" y="4" width="7" height="9.5" rx="1"/><path d="M3.5 17.5h17M3.5 20.5h17"/></svg>Biblioteca</a>
+  <a href="#mazos"><svg viewBox="0 0 24 24"><rect x="8" y="3.5" width="11" height="15" rx="1.5"/><path d="M5 6.500v12a2.500 2.500 0 0 0 2.500 2.500H15"/></svg>Mazos</a>
+  <a href="#escanear" class="esc"><svg viewBox="0 0 24 24"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M4 12h16"/></svg>Escanear</a>
+  <a href="#precios"><svg viewBox="0 0 24 24"><path d="M3.500 17l5.500-6 4 3.500L20.500 6M15.500 6h5v5"/></svg>Precios</a>
+  <a href="#ajustes"><svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>Ajustes</a>
+</nav>
+<main id="vista" tabindex="-1"></main>
+<dialog id="hoja" aria-labelledby="hojaT"><div class="hojaC"><header><h2 id="hojaT"></h2><button type="button" class="x" data-a="cerrar" aria-label="Cerrar">×</button></header><div id="hojaB"></div></div></dialog>
+<div id="aviso" role="status" aria-live="polite" popover="manual"></div>
+<script src="datos.js"></script>
+<script src="sync.js"></script>
+<script src="escaner.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

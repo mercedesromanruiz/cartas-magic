@@ -1,0 +1,324 @@
+'use strict';
+/* Escáner: vigila la cámara, captura cuando la carta se queda quieta, lee el nombre y el número de colección, y la añade. */
+const guiones={};
+function cargarScript(src){return guiones[src]??=new Promise((ok,ko)=>{const e=document.createElement('script');e.src=src;e.onload=()=>ok();e.onerror=()=>{delete guiones[src];ko(new Error('No se pudo cargar '+src))};document.head.append(e)})}
+
+/* ---------- interpretar el texto leído ---------- */
+const LENGUAS={EN:'en',ES:'es',SP:'es',FR:'fr',DE:'de',GE:'de',IT:'it',PT:'pt',JP:'ja',JA:'ja',KR:'ko',RU:'ru',CS:'zhs',CT:'zht'};
+const aNumero=s=>s.replace(/[OQD]/g,'0').replace(/[IL|]/g,'1').replace(/S/g,'5').replace(/B/g,'8').replace(/Z/g,'2');
+const CONF={'0':'O','O':'0','1':'I','I':'1','5':'S','S':'5','8':'B','B':'8','2':'Z','Z':'2','6':'G','G':'6'};
+function edicionValida(t,sets){
+  t=t.toLowerCase();if(sets.has(t))return t;
+  const ops=new Set;
+  for(let i=0;i<t.length;i++){const c=CONF[t[i].toUpperCase()];if(c){const v=t.slice(0,i)+c.toLowerCase()+t.slice(i+1);if(sets.has(v))ops.add(v)}}
+  return ops.size===1?[...ops][0]:'';
+}
+// Pie de carta: "123/281 R" + "DMU • ES" (2014-2022) o "R 0123" + "MKM • EN" (desde 2023)
+function leerPie(txt,sets){
+  const ls_=txt.toUpperCase().split('\n').map(l=>l.trim()).filter(Boolean);
+  let num='',set='',lang='',ano=0;
+  for(const l of ls_){
+    const legal=/WIZ|COAST|©|\(C\)/.test(l),y=[...l.matchAll(/(19[89]\d|20[0-4]\d)(?!\s*\/)/g)].map(m=>+m[1]);
+    if(legal&&y.length)ano=Math.max(...y);
+    if(!num){
+      const m=l.match(/([0-9OQDILSBZ|]{1,4})\s*\/\s*[0-9OQDILSBZ|]{2,4}(?![0-9])/)||l.match(/(?:^|\s)[CURMLTSP]\s+([0-9OQDILSBZ|]{3,4})\b/)||l.match(/^[CURMLTSP]\s*([0-9OQDILSBZ|]{4})\b/)||(!legal&&l.match(/(?:^|\s)(\d{3,4})$/));
+      if(m&&/\d/.test(m[1])){const n=parseInt(aNumero(m[1]),10);if(n>0)num=String(n)}
+    }
+    if(!set){
+      const m=l.match(/(?:^|[^A-Z0-9])([A-Z0-9]{3,4})\s*[^A-Z0-9\s]{0,3}\s*(EN|ES|SP|FR|DE|GE|IT|PT|JP|JA|KR|RU|CS|CT)(?![A-Z0-9])/);
+      if(m){const s=edicionValida(m[1],sets);if(s){set=s;lang=LENGUAS[m[2]]}}
+    }
+  }
+  // Sin idioma legible, solo vale un código al principio de la línea y seguido de un separador
+  if(!set)for(const l of ls_){const m=l.match(/^([A-Z0-9]{3})\s*[^A-Z0-9\s]/);if(!set&&m&&/[A-Z]/.test(m[1])&&sets.has(m[1].toLowerCase()))set=m[1].toLowerCase()}
+  return {num,set,lang,ano};
+}
+function limpiarNombre(t){
+  const l=t.split('\n').map(x=>x.replace(/[^\p{L}\p{N}'’,\- ]+/gu,' ').replace(/\s+/g,' ').trim()).sort((a,b)=>b.length-a.length)[0]||'';
+  const p=l.split(' ');
+  while(p.length>1&&p[0].length===1&&!/^[aAyYXx]$/.test(p[0]))p.shift();
+  while(p.length>1&&(p.at(-1).length===1||/^\d+$/.test(p.at(-1))))p.pop();
+  return p.join(' ').replace(/^[-,' ]+|[-,' ]+$/g,'');
+}
+function parecido(a,b){
+  a=plano(a).replace(/ /g,'');b=plano(b).replace(/ /g,'');if(!a||!b)return 0;if(a===b)return 1;
+  const g=s=>{const m=new Map;for(let i=0;i<s.length-1;i++){const k=s.slice(i,i+2);m.set(k,(m.get(k)||0)+1)}return m};
+  const A=g(a),B=g(b);let c=0;for(const[k,n]of A)c+=Math.min(n,B.get(k)||0);
+  return 2*c/Math.max(1,a.length+b.length-2);
+}
+
+/* ---------- identificar ---------- */
+// seguro: edición confirmada. revisar: la carta es esa, pero la edición puede ser otra.
+async function identificar(nombre,pie){
+  if(pie.set&&pie.num){
+    const f=await porNumero(pie.set,pie.num);
+    if(f){
+      const s=Math.max(...f.n.split(' // ').map(n=>parecido(nombre,n)));
+      if(s>=.55)return {f,idioma:pie.lang||'en',seguro:true};
+      const l=pie.lang||'es';
+      if(l!=='en'){const loc=await nombreEn(f.set,f.num,l).catch(()=>'');if(loc&&parecido(nombre,loc)>=.5)return {f,idioma:l,seguro:true}}
+      if(nombre.length<4)return {f,idioma:pie.lang||'en',seguro:false};
+    }
+  }
+  if(nombre.length<3)return null;
+  let oid='',idioma=pie.lang||'en',sim=0;
+  const c=await sf('/cards/named?fuzzy='+encodeURIComponent(nombre));
+  if(c){const s=Math.max(...[c.name,...c.name.split(' // '),c.printed_name||''].map(n=>parecido(nombre,n)));if(s>=.7){sim=s;oid=c.oracle_id||c.card_faces?.[0]?.oracle_id}}
+  if(c&&!oid){
+    // Scryfall también acierta con nombres en otros idiomas, pero responde en inglés: se comprueba con los nombres impresos
+    const o=c.oracle_id||c.card_faces?.[0]?.oracle_id,r=await sf(buscarUrl(`oracleid:${o} lang:any`,'&unique=prints&include_multilingual=true'));
+    const m=(r?.data||[]).map(x=>({x,s:parecido(nombre,x.printed_name||x.card_faces?.[0]?.printed_name||'')})).sort((a,b)=>b.s-a.s)[0];
+    if(m?.s>=.7){sim=m.s;oid=o;if(!pie.lang)idioma=m.x.lang}
+  }
+  if(!oid){
+    // Nombre en otro idioma: primero completo y luego por palabras largas, por si alguna letra se ha leído mal
+    const pal=nombre.split(' ').filter(p=>p.length>=4).sort((a,b)=>b.length-a.length).slice(0,2);
+    const qs=[`lang:any name:"${nombre}"`,pal.length>1?'lang:any '+pal.map(p=>`name:"${p}"`).join(' '):'',pal[0]?`lang:any name:"${pal[0]}"`:''].filter(Boolean);
+    for(const q of qs){
+      const r=await sf(buscarUrl(q+' game:paper','&unique=prints&include_multilingual=true'));if(!r)continue;
+      const m=r.data.map(x=>({x,s:Math.max(parecido(nombre,x.printed_name||x.card_faces?.[0]?.printed_name||''),parecido(nombre,x.name))})).sort((a,b)=>b.s-a.s)[0];
+      if(m&&m.s>=.7){sim=m.s;oid=m.x.oracle_id||m.x.card_faces?.[0]?.oracle_id;if(!pie.lang)idioma=m.x.lang;break}
+    }
+  }
+  if(!oid)return null;
+  const eds=(await ediciones(oid)).filter(e=>e.lang==='en');
+  if(!eds.length)return null;
+  // De más a menos fiable: edición y número, número y año, edición, número, año
+  const S_=e=>e.set===pie.set,N=e=>e.num===pie.num,A=e=>+e.sal.slice(0,4)===pie.ano,ps=[];
+  if(pie.set&&pie.num)ps.push(e=>S_(e)&&N(e));if(pie.num&&pie.ano)ps.push(e=>N(e)&&A(e));if(pie.set)ps.push(S_);if(pie.num)ps.push(N);if(pie.ano)ps.push(A);
+  for(const p of ps){const ex=eds.filter(p);if(ex.length)return {f:ex.find(normal)||ex[0],idioma,seguro:ex.length===1&&(sim>=.85||p===ps[0]&&!!pie.set&&!!pie.num)}}
+  return {f:eds.find(normal)||eds[0],idioma,seguro:eds.length===1&&sim>=.85};
+}
+const normal=e=>e.set.length===3&&/^\d+$/.test(e.num)&&!['sld','slc','plst'].includes(e.set);
+
+/* ---------- lector de texto ---------- */
+const ocr=(()=>{
+  let w=null,cola=Promise.resolve();
+  function listo(){
+    return w??=(async()=>{
+      await cargarScript('vendor/ocr/tesseract.min.js');
+      const base=new URL('vendor/ocr/',document.baseURI).href;
+      return Tesseract.createWorker(['eng','spa'],1,{workerPath:base+'worker.min.js',corePath:base,langPath:base,workerBlobURL:false});
+    })().catch(e=>{w=null;throw e});
+  }
+  // Recorta una franja de la carta, la amplía y la deja en negro sobre blanco
+  function franja(c,x,y,an,al,alto,claro){
+    const sw=c.width*an,sh=c.height*al,e=alto/sh,o=document.createElement('canvas');o.width=Math.round(sw*e)+40;o.height=alto+40;
+    const k=o.getContext('2d',{willReadFrequently:true});k.imageSmoothingQuality='high';
+    k.drawImage(c,c.width*x,c.height*y,sw,sh,20,20,sw*e,alto);
+    const d=k.getImageData(20,20,o.width-40,alto),p=d.data,h=new Uint32Array(256);
+    for(let i=0;i<p.length;i+=4){const g=(p[i]*77+p[i+1]*150+p[i+2]*29)>>8;p[i]=g;h[g]++}
+    const n=p.length/4,q=f=>{let s=0;for(let i=0;i<256;i++){s+=h[i];if(s>=n*f)return i}return 255};
+    const lo=q(.02),hi=Math.max(q(.98),lo+20),inv=q(.5)<(lo+hi)/2;
+    for(let i=0;i<p.length;i+=4){let g=Math.max(0,Math.min(255,(p[i]-lo)*255/(hi-lo)));if(claro)g=g>185?0:255;else if(inv)g=255-g;p[i]=p[i+1]=p[i+2]=g}
+    k.fillStyle='#fff';k.fillRect(0,0,o.width,o.height);k.putImageData(d,20,20);
+    return o;
+  }
+  async function texto(c,psm){
+    const t=await listo();await t.setParameters({tessedit_pageseg_mode:String(psm)});
+    return (await t.recognize(c,{},{text:true,blocks:true})).data;
+  }
+  // Se queda con las palabras leídas con seguridad: lo demás suele ser el marco o los símbolos de maná
+  function titulo(d){
+    const ps=(d.blocks||[]).flatMap(b=>b.paragraphs).flatMap(p=>p.lines).map(l=>l.words.filter(w=>w.confidence>=45)).filter(w=>w.length);
+    const val=w=>w.reduce((a,x)=>a+x.confidence*x.text.replace(/[^\p{L}]/gu,'').length,0),m=ps.sort((a,b)=>val(b)-val(a))[0]||[];
+    const t=limpiarNombre(m.map(w=>w.text).join(' ')),n=t.replace(/[^\p{L}]/gu,'').length;
+    return {t,v:n?val(m):0,c:n?val(m)/m.reduce((a,x)=>a+x.text.replace(/[^\p{L}]/gu,'').length,0):0,n};
+  }
+  function leer(carta){
+    const p=cola.then(async()=>{
+      let pie=(await texto(franja(carta,.03,.920,.48,.065,130),6)).text;
+      // En las cartas antiguas el número y el año van centrados
+      if(!/\d\s*\/\s*\d|(EN|ES|SP)\b/.test(pie.toUpperCase()))pie+='\n'+(await texto(franja(carta,.06,.905,.88,.07,150),6)).text;
+      // Si el marco confunde al lector, se prueba con recortes algo distintos del título
+      let m={t:'',v:0};
+      for(const [y,al,psm,claro] of [[.038,.068,7],[.046,.052,7],[.036,.060,7,true],[.030,.085,6]]){
+        const n=titulo(await texto(franja(carta,.055,y,.73,al,Math.round(1120*al),claro),psm));
+        if(n.v>m.v)m=n;
+        if(m.c>=75&&m.n>=4)break;
+      }
+      return {pie,nombre:m.t};
+    });
+    cola=p.catch(()=>{});return p;
+  }
+  return {listo,leer};
+})();
+
+/* ---------- cámara ---------- */
+const escaner=(()=>{
+  const DEF={cx:.5,cy:.5,h:.86,rot:0};
+  const op=()=>({auto:true,foil:false,sonido:true,idioma:'',estado:'NM',sitio:'',camara:'',...ls.get('escaner',{})});
+  const guarda=o=>ls.set('escaner',{...op(),...o});
+  let flujo=null,vid=null,reloj=0,previo=null,quieto=0,movido=0,armado=true,vigilia=null,audio=null,turno=0;
+  const guia=()=>({...DEF,...ls.get('guia',{})});
+  const leidas=[];
+  const lienzo=document.createElement('canvas');
+  const estado=(t,c='')=>{if($('escE'))$('escE').textContent=t;const g=$('guia');if(g)g.className='guia '+c};
+
+  function medidas(){ // rectángulo de la guía en píxeles del vídeo
+    const g=guia(),W=vid.videoWidth,H=vid.videoHeight,tum=g.rot%180!==0;
+    let h=g.h*H,w=h*(tum?88/63:63/88);
+    if(w>W*.98){w=W*.98;h=w/(tum?88/63:63/88)}
+    const x=Math.max(0,Math.min(W-w,g.cx*W-w/2)),y=Math.max(0,Math.min(H-h,g.cy*H-h/2));
+    return {x,y,w,h,W,H,rot:g.rot};
+  }
+  function colocar(){
+    if(!vid?.videoWidth||!$('guia'))return;
+    const m=medidas(),s=$('guia').style;
+    s.left=m.x/m.W*100+'%';s.top=m.y/m.H*100+'%';s.width=m.w/m.W*100+'%';s.height=m.h/m.H*100+'%';$('guia').dataset.r=m.rot;
+    const ar=m.W/m.H,e=$('escena').style;e.aspectRatio=String(ar);e.width=`min(100%, calc(58dvh * ${ar}))`;
+  }
+  function recorte(alto=1240){
+    const m=medidas(),c=document.createElement('canvas'),A=Math.round(alto*63/88);c.width=A;c.height=alto;
+    const k=c.getContext('2d');k.imageSmoothingQuality='high';k.translate(A/2,alto/2);k.rotate(-m.rot*Math.PI/180);
+    const t=m.rot%180!==0,w=t?alto:A,h=t?A:alto;k.drawImage(vid,m.x,m.y,m.w,m.h,-w/2,-h/2,w,h);
+    return c;
+  }
+  function muestra(){
+    const m=medidas();lienzo.width=42;lienzo.height=42;const k=lienzo.getContext('2d',{willReadFrequently:true});
+    k.drawImage(vid,m.x,m.y,m.w,m.h,0,0,42,42);const p=k.getImageData(0,0,42,42).data,o=new Float32Array(1764);
+    let s=0;for(let i=0;i<1764;i++){o[i]=(p[i*4]*77+p[i*4+1]*150+p[i*4+2]*29)/256;s+=o[i]}
+    s/=1764;let v=0;for(let i=0;i<1764;i++){o[i]-=s;v+=o[i]*o[i]}
+    return {o,desv:Math.sqrt(v/1764)};
+  }
+  // Cada carta nueva produce movimiento. Cuando la imagen se queda quieta después de moverse, se captura.
+  function vigilar(){
+    if(!flujo||vid.readyState<2||document.hidden)return;
+    const m=muestra();
+    if(previo){
+      let d=0;for(let i=0;i<1764;i++)d+=Math.abs(m.o[i]-previo.o[i]);d/=1764;
+      if(d>7){quieto=0;if(++movido>=2&&!armado){armado=true;if(op().auto)estado('Esperando a que la carta se quede quieta…')}}
+      else if(d<3){quieto++;movido=0}
+      else quieto=0;
+      if(op().auto&&armado&&quieto>=4&&m.desv>14){armado=false;capturar()}
+    }
+    previo=m;
+  }
+  function pitido(...fs){
+    if(!op().sonido||!audio)return;
+    fs.forEach((f,i)=>{const o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime+i*.11;o.frequency.value=f;g.gain.setValueAtTime(.18,t);g.gain.exponentialRampToValueAtTime(.001,t+.1);o.connect(g).connect(audio.destination);o.start(t);o.stop(t+.11)});
+  }
+  function capturar(){if(vid?.videoWidth){estado('Leyendo la carta…','lee');procesar(recorte())}}
+  async function procesar(carta){
+    const mini=document.createElement('canvas');mini.width=126;mini.height=176;mini.getContext('2d').drawImage(carta,0,0,126,176);
+    const o=op(),l={id:uid(),foto:mini.toDataURL('image/jpeg',.7),e:'leyendo',texto:'Leyendo…'},t=++turno;
+    leidas.unshift(l);if(leidas.length>200)leidas.pop();pintarLeidas();
+    try{
+      const [{pie,nombre},sets]=await Promise.all([ocr.leer(carta),listaEdiciones()]);
+      const p=leerPie(pie,sets),r=await identificar(nombre,p);
+      l.leido=nombre;
+      if(!r){Object.assign(l,{e:'mal',texto:nombre?`He leído "${nombre}"`:'No se lee el nombre'});if(t===turno)estado('No la reconozco','mal');pitido(220,180)}
+      else{
+        await anotar(l,r.f,{acabado:o.foil?'foil':'nonfoil',idioma:o.idioma||r.idioma,estado:o.estado,sitio:o.sitio,revisar:!r.seguro});
+        const n=tengo()[r.f.oid],pr=precio(r.f,l.acabado);
+        if(t===turno)estado(`${r.f.n}${pr!=null?' · '+dinero(pr):''}${n>1?` · tienes ${n}`:''}`,'ok');
+        r.seguro?pitido(880):pitido(660,660);navigator.vibrate?.(40);
+      }
+    }catch(e){
+      console.error(e);
+      Object.assign(l,{e:'mal',texto:e?.red?'Sin conexión con Scryfall':'No se pudo leer'});
+      if(t===turno)estado(e?.red?'Sin conexión con Scryfall':'El lector de texto no se ha podido cargar','mal');pitido(220,180);
+    }
+    pintarLeidas();
+  }
+  async function anotar(l,f,ops){
+    const en=entrada(f,ops);
+    l.clave=await meter(en);
+    Object.assign(l,{e:'ok',sid:f.id,acabado:en.acabado,ops:{...ops,acabado:en.acabado},revisar:!!ops.revisar});
+  }
+  async function deshacer(l){if(l.clave)await sacar(l.clave);l.clave=null}
+  function pintarLeidas(){
+    const z=$('leidas');if(!z)return;
+    const ok=leidas.filter(l=>l.e==='ok'),v=ok.reduce((a,l)=>a+(precio(S.fichas[l.sid],l.acabado)||0),0);
+    $('escR').textContent=leidas.length?`${plural(ok.length,'carta añadida','cartas añadidas')} · ${dinero(v)}`:'Todavía no has escaneado ninguna carta en esta tanda.';
+    z.innerHTML=leidas.slice(0,60).map(l=>{const f=S.fichas[l.sid];
+      return `<div class="leida"><div class="img"><img src="${l.e==='ok'&&f?.mini?esc(f.mini):l.foto}" alt=""></div><div><b>${esc(l.e==='ok'?f.n:l.e==='mal'?'Sin reconocer':'Leyendo…')}</b><div class="nota num">${l.e==='ok'?`${esc(f.set.toUpperCase())} ${esc(f.num)} · ${dinero(precio(f,l.acabado))}${l.acabado!=='nonfoil'?' · <span class="foil">Foil</span>':''}${l.revisar?' · <span class="falta">comprueba la edición</span>':''}`:esc(l.texto)}</div></div>
+      <div class="fila">${l.e==='leyendo'?'':`${l.e==='ok'?`<button type="button" data-l="${l.id}" data-la="edicion">Edición</button>`:`<button type="button" data-l="${l.id}" data-la="buscar">Buscar</button>`}<button type="button" class="x" data-l="${l.id}" data-la="quitar" aria-label="Quitar">×</button>`}</div></div>`}).join('');
+  }
+  async function accion(id,a){
+    const l=leidas.find(x=>x.id===id);if(!l)return;
+    if(a==='quitar'){await deshacer(l);leidas.splice(leidas.indexOf(l),1);pintarLeidas();return}
+    const o=op(),ops=l.ops||{acabado:o.foil?'foil':'nonfoil',idioma:o.idioma||'es',estado:o.estado,sitio:o.sitio};
+    const elegida=async f=>{cerrarHoja();await deshacer(l);await anotar(l,f,{...ops,revisar:false});pintarLeidas()};
+    if(a==='edicion')elegirEdicion(S.fichas[l.sid].oid,elegida);else elegirCarta(elegida,l.leido||'');
+  }
+
+  async function encender(){
+    parar();const o=op();estado('Abriendo la cámara…');
+    try{audio??=new (window.AudioContext||window.webkitAudioContext)();audio.resume()}catch{}
+    const base={width:{ideal:3840},height:{ideal:2160}};
+    try{
+      if(!navigator.mediaDevices?.getUserMedia)throw new Error('sin cámara');
+      try{flujo=await navigator.mediaDevices.getUserMedia({video:{...base,...(o.camara?{deviceId:{exact:o.camara}}:{facingMode:{ideal:'environment'}})}})}
+      catch(e){if(!o.camara||e.name==='NotAllowedError')throw e;guarda({camara:''});flujo=await navigator.mediaDevices.getUserMedia({video:{...base,facingMode:{ideal:'environment'}}})}
+      vid=$('escV');if(!vid)return parar();
+      vid.srcObject=flujo;await vid.play();
+      if(!flujo)return;
+      vid.onresize=colocar;$('escI').hidden=true;$('guia').hidden=false;colocar();
+      const pista=flujo.getVideoTracks()[0],cap=pista.getCapabilities?.()||{};
+      if(cap.focusMode?.includes('continuous'))pista.applyConstraints({advanced:[{focusMode:'continuous'}]}).catch(()=>{});
+      $('escLuz').hidden=!cap.torch;
+      const cs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput'),act=pista.getSettings().deviceId;
+      if($('escCam')){$('escCam').innerHTML=cs.map((d,i)=>`<option value="${esc(d.deviceId)}"${d.deviceId===act?' selected':''}>${esc(d.label||'Cámara '+(i+1))}</option>`).join('');$('escCamL').hidden=cs.length<2}
+      estado('Preparando el lector…');
+      listaEdiciones().catch(()=>{});
+      await ocr.listo();
+      if(!flujo)return;
+      previo=null;quieto=0;armado=true;clearInterval(reloj);reloj=setInterval(vigilar,120);
+      estado(o.auto?'Coloca una carta dentro del marco':'Coloca una carta y pulsa Capturar');
+      for(const b of document.querySelectorAll('[data-cam]'))b.hidden=false;
+      try{vigilia=await navigator.wakeLock?.request('screen')}catch{}
+    }catch(e){
+      console.error(e);const aun=!!flujo;parar();
+      estado(aun?'El lector de texto no se ha podido cargar. Comprueba la conexión.':e.name==='NotAllowedError'?'La cámara está bloqueada. Da permiso en los ajustes del navegador.':'No encuentro ninguna cámara. Puedes usar una foto.','mal');
+      if($('escI'))$('escI').hidden=false;
+    }
+  }
+  function parar(){clearInterval(reloj);flujo?.getTracks().forEach(t=>t.stop());flujo=null;vigilia?.release?.().catch(()=>{});vigilia=null}
+  async function deFoto(f){
+    try{const b=await createImageBitmap(f),r=63/88;let w=b.width,h=b.height,x=0,y=0;
+      if(w/h>r){w=h*r;x=(b.width-w)/2}else{h=w/r;y=(b.height-h)/2}
+      const c=document.createElement('canvas');c.height=1240;c.width=888;c.getContext('2d').drawImage(b,x,y,w,h,0,0,888,1240);estado('Leyendo la carta…');await procesar(c)}
+    catch{aviso('No se pudo abrir la foto.')}
+  }
+  function vista(){
+    const o=op(),g=guia(),sel=(ob,v)=>Object.entries(ob).map(([k,t])=>`<option value="${k}"${k===v?' selected':''}>${t}</option>`).join('');
+    $('vista').innerHTML=`<h1>Escanear</h1><div class="dosc"><div class="bloque">
+      <div class="escena" id="escena"><video id="escV" playsinline muted></video><div class="guia" id="guia" hidden></div>
+        <div class="arr" id="escI"><div style="display:grid;gap:12px;justify-items:center"><button class="pri" type="button" data-e="encender">Encender la cámara</button><label class="bot" style="color:var(--tinta)">Usar una foto<input type="file" id="escF" accept="image/*" hidden></label></div></div></div>
+      <p class="estado num" id="escE" role="status"></p>
+      <div class="fila"><button type="button" class="pri crece" data-cam data-e="capturar" hidden>Capturar</button><button type="button" id="escLuz" data-e="luz" aria-pressed="false" hidden>Luz</button><button type="button" data-cam data-e="parar" hidden>Apagar</button></div>
+      <div class="dos"><label class="chk"><input type="checkbox" data-eo="auto"${o.auto?' checked':''}>Capturar sola al cambiar de carta</label><label class="chk"><input type="checkbox" data-eo="foil"${o.foil?' checked':''}>Son foil</label><label class="chk"><input type="checkbox" data-eo="sonido"${o.sonido?' checked':''}>Sonido</label></div>
+      <details><summary style="min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:500">Ajustar el marco al soporte</summary><div style="display:grid;gap:12px">
+        <p class="nota">Arrastra el marco hasta que coincida con el borde de la carta. Se guarda para la próxima vez.</p>
+        <label>Tamaño<input type="range" id="gH" min=".3" max="1" step=".005" value="${g.h}"></label>
+        <div class="fila"><button type="button" data-e="girar">Girar 90°</button><button type="button" data-e="centrar">Restablecer</button></div>
+        <label id="escCamL" hidden>Cámara<select id="escCam"></select></label></div></details></div>
+      <div style="display:grid;gap:18px;min-width:0"><div class="bloque"><h2>Se guardarán como</h2>
+        <div class="dos"><label>Idioma<select data-eo="idioma"><option value="">Detectar</option>${sel(IDIO,o.idioma)}</select></label><label>Estado<select data-eo="estado">${sel(ESTA,o.estado)}</select></label></div>
+        <label>Caja o carpeta<input data-eo="sitio" list="sitios" value="${esc(o.sitio)}" placeholder="Opcional" autocomplete="off"></label>${listaSitios()}</div>
+        <div class="bloque"><h2>Esta tanda</h2><p class="nota num" id="escR"></p><div id="leidas"></div></div></div></div>`;
+    pintarLeidas();
+    const ar=$('escena');let ini=null;
+    ar.addEventListener('pointerdown',e=>{if(!flujo||e.target.closest('button,label'))return;const g=guia();ini={x:e.clientX,y:e.clientY,g};ar.setPointerCapture(e.pointerId)});
+    ar.addEventListener('pointermove',e=>{if(!ini)return;const r=ar.getBoundingClientRect(),m=medidas(),lim=(v,t)=>Math.max(t/2,Math.min(1-t/2,v));ls.set('guia',{...ini.g,cx:lim(ini.g.cx+(e.clientX-ini.x)/r.width,m.w/m.W),cy:lim(ini.g.cy+(e.clientY-ini.y)/r.height,m.h/m.H)});colocar()});
+    ar.addEventListener('pointerup',()=>ini=null);ar.addEventListener('pointercancel',()=>ini=null);
+    $('gH').addEventListener('input',e=>{ls.set('guia',{...guia(),h:+e.target.value});colocar()});
+    $('escCam').addEventListener('change',e=>{guarda({camara:e.target.value});encender()});
+    $('escF').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(f)deFoto(f)});
+    for(const i of $('vista').querySelectorAll('[data-eo]'))i.addEventListener('change',()=>{guarda({[i.dataset.eo]:i.type==='checkbox'?i.checked:i.value.trim()});if(i.dataset.eo==='auto')armado=true});
+  }
+  document.addEventListener('click',e=>{
+    const l=e.target.closest('[data-la]');if(l)return accion(l.dataset.l,l.dataset.la);
+    const b=e.target.closest('[data-e]');if(!b)return;
+    const a=b.dataset.e;
+    if(a==='encender')encender();
+    else if(a==='capturar'){armado=false;capturar()}
+    else if(a==='parar'){parar();vista()}
+    else if(a==='girar'){ls.set('guia',{...guia(),rot:(guia().rot+90)%360});colocar()}
+    else if(a==='centrar'){ls.del('guia');$('gH').value=DEF.h;colocar()}
+    else if(a==='luz'){const on=b.getAttribute('aria-pressed')!=='true';flujo?.getVideoTracks()[0].applyConstraints({advanced:[{torch:on}]}).then(()=>b.setAttribute('aria-pressed',on)).catch(()=>aviso('Esta cámara no permite encender la luz.'))}
+  });
+  document.addEventListener('visibilitychange',async()=>{if(!document.hidden&&flujo){try{vigilia=await navigator.wakeLock?.request('screen')}catch{}if(flujo.getVideoTracks()[0].readyState==='ended')encender()}});
+  return {vista,parar};
+})();

@@ -1,0 +1,36 @@
+name: Publicar la app con los precios del día
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "30 15 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Precios de Card Kingdom
+        # Si MTGJSON falla, la app se publica igual, sin esos precios
+        continue-on-error: true
+        run: python3 herramientas/precios.py precios
+      - name: Preparar los archivos
+        run: |
+          mkdir _sitio
+          cp -r index.html *.js styles.css manifest.webmanifest fonts icons vendor _sitio/
+          if [ -d precios ]; then cp -r precios _sitio/; fi
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _sitio
+      - id: pages
+        uses: actions/deploy-pages@v4
