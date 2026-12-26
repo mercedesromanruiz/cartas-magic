@@ -108,12 +108,13 @@ async function lote(ids,prog){
   }
   return out;
 }
+// Códigos de edición en papel, con el total de cartas que lleva impreso cada una
 async function listaEdiciones(){
-  let e=ls.get('sets',null);
+  let e=ls.get('ediciones',null);
   if(!e||Date.now()-e.t>7*864e5){
-    try{const r=await sf('/sets');if(r){e={t:Date.now(),c:r.data.filter(s=>!s.digital).map(s=>s.code)};ls.set('sets',e)}}catch(x){if(!e)throw x}
+    try{const r=await sf('/sets');if(r){e={t:Date.now(),c:r.data.filter(s=>!s.digital).map(s=>[s.code,s.printed_size||0])};ls.set('ediciones',e);ls.del('sets')}}catch(x){if(!e)throw x}
   }
-  return new Set(e?.c||[]);
+  return new Map(e?.c||[]);
 }
 
 /* ---------- precios ---------- */

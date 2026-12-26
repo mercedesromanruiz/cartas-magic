@@ -111,10 +111,11 @@ dialog::backdrop{background:#07100ecc}
 
 .escena{position:relative;margin:0 auto;background:#000;border-radius:12px;overflow:hidden;width:100%;aspect-ratio:3/4;max-height:58dvh;touch-action:none}
 .escena video{width:100%;height:100%;display:block;object-fit:fill}
-.escena .guia{position:absolute;border:3px solid var(--tinta);border-radius:3%;box-shadow:0 0 0 2000px #07100e99;transition:border-color .15s}
+.escena .guia{position:absolute;border:3px solid var(--tinta);border-radius:3%;border-style:dashed;border-width:2px;transition:border-color .15s,opacity .15s}
+.guia.tenue{opacity:0}
+#hallada{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#hallada polygon{fill:none;stroke:var(--bien);stroke-width:4;stroke-linejoin:round;vector-effect:non-scaling-stroke}
 .guia.lee{border-color:var(--oro)}.guia.ok{border-color:var(--bien)}.guia.mal{border-color:var(--mal)}
-.guia:before,.guia:after{content:"";position:absolute;border:1px dashed #ffffffb0}
-.guia[data-r="0"]:before{left:5%;right:20%;top:3.500%;height:7.500%}.guia[data-r="0"]:after{left:3%;width:48%;bottom:1.500%;height:6.500%}
 .escena .arr{position:absolute;inset:0;display:grid;place-items:center;padding:24px;text-align:center}
 .estado{font:700 21px/1.2 Alegreya,serif;min-height:26px}
 .leida{display:grid;grid-template-columns:50px minmax(0,1fr) auto;gap:12px;align-items:center;padding:8px 0;border-bottom:1px solid var(--linea)}
