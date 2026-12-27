@@ -14,7 +14,7 @@ En Settings → Pages → Source hay que elegir **GitHub Actions**. La tarea `pu
 
 - `datos.js`: guardado, Scryfall, precios e importación de listas. `sync.js`: GitHub y códigos QR. `vision.js`: encontrar la carta y comparar nombres. `escaner.js`: cámara y lectura. `app.js`: pantallas.
 - `sw.js`: uso sin conexión. Al publicar cambios, sube `VERSION`.
-- `herramientas/nombres.py`: prepara `nombres.json`, los nombres en inglés y español de todas las cartas.
+- `herramientas/nombres.py`: prepara `nombres.json` y `fichas.json`, los nombres en inglés y español de todas las cartas y fichas.
 - `herramientas/precios.py`: prepara los precios de Card Kingdom.
 - `vendor/ocr/`: tesseract.js y sus idiomas (Apache 2.0). `vendor/jsQR.js` (Apache 2.0) y `vendor/qrcode.js` (MIT).
 

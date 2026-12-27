@@ -89,13 +89,16 @@ const buscarUrl=(q,extra='')=>'/cards/search?q='+encodeURIComponent(q)+extra;
 async function buscar(texto){
   const t=texto.replace(/["\\]/g,' ').trim();if(!t)return [];
   const r=await sf(buscarUrl(`${t} game:paper`,'&unique=cards&order=name'))||await sf(buscarUrl(`lang:any game:paper name:"${t}"`,'&unique=cards&order=name'));
+  // Las fichas no salen en las búsquedas normales de Scryfall
+  const k=await fichas.mejor(t);let fs=[];
+  if(k&&k.s>=.9)fs=(await sf(buscarUrl(`(t:token or t:emblem) !"${k.en}" game:paper`,'&unique=cards&order=released')))?.data||[];
   // Primero los nombres que más se parecen a lo escrito
   const v=c=>Math.max(parecido(t,c.name),parecido(t,c.printed_name||''));
-  return r?r.data.map(c=>({c,v:v(c)})).sort((a,b)=>b.v-a.v).map(x=>x.c):[];
+  return (r?r.data:[]).map(c=>({c,v:v(c)})).sort((a,b)=>b.v-a.v).map(x=>x.c).concat(fs);
 }
 async function ediciones(oid){
-  const out=[];let r=await sf(buscarUrl(`oracleid:${oid} game:paper`,'&unique=prints&order=released'));
-  for(let i=0;r&&i<4;i++){out.push(...r.data);if(!r.has_more)break;r=await sf(buscarUrl(`oracleid:${oid} game:paper`,`&unique=prints&order=released&page=${i+2}`))}
+  const out=[];let r=await sf(buscarUrl(`oracleid:${oid} game:paper`,'&unique=prints&order=released&include_extras=true'));
+  for(let i=0;r&&i<4;i++){out.push(...r.data);if(!r.has_more)break;r=await sf(buscarUrl(`oracleid:${oid} game:paper`,`&unique=prints&order=released&include_extras=true&page=${i+2}`))}
   return guardarFichas(out);
 }
 // Descarga varias cartas de golpe. Devuelve las fichas encontradas.
@@ -108,11 +111,11 @@ async function lote(ids,prog){
   }
   return out;
 }
-// Códigos de edición en papel, con el total de cartas que lleva impreso cada una
+// Códigos de edición en papel, con el total de cartas que lleva impreso cada una y su fecha
 async function listaEdiciones(){
-  let e=ls.get('ediciones',null);
+  let e=ls.get('ediciones3',null);
   if(!e||Date.now()-e.t>7*864e5){
-    try{const r=await sf('/sets');if(r){e={t:Date.now(),c:r.data.filter(s=>!s.digital).map(s=>[s.code,s.printed_size||0])};ls.set('ediciones',e);ls.del('sets')}}catch(x){if(!e)throw x}
+    try{const r=await sf('/sets');if(r){e={t:Date.now(),c:r.data.filter(s=>!s.digital).map(s=>[s.code,{n:s.printed_size||(s.set_type==='token'?s.card_count:0),sal:s.released_at||''}])};ls.set('ediciones3',e);ls.del('ediciones');ls.del('sets')}}catch(x){if(!e)throw x}
   }
   return new Map(e?.c||[]);
 }

@@ -91,11 +91,11 @@ const vision=(()=>{
 })();
 
 /* Lista local de nombres en inglés y español: permite reconocer un título aunque se haya leído mal alguna letra */
-const nombres=(()=>{
+const crearNombres=archivo=>{
   let carga=null;
   const comp=s=>plano(s).replace(/ /g,'');
   function listo(){
-    return carga??=fetch('nombres.json').then(r=>{if(!r.ok)throw new Error('nombres.json '+r.status);return r.json()}).then(fs=>{
+    return carga??=fetch(archivo).then(r=>{if(!r.ok)throw new Error(archivo+' '+r.status);return r.json()}).then(fs=>{
       const t=[],en=[],idi=[],ix=new Map;
       for(const f of fs)f.forEach((n,i)=>{const c=comp(n);if(!c)return;const id=t.length;t.push(c);en.push(f[0]);idi.push(i?'es':f.length>1?'en':'');
         for(let j=0;j<c.length-1;j++){const b=c.slice(j,j+2);let a=ix.get(b);if(!a)ix.set(b,a=[]);if(a.at(-1)!==id)a.push(id)}});
@@ -117,10 +117,11 @@ const nombres=(()=>{
     for(const [q,menos] of vs)if(q.length>=(menos?6:3))for(const {i,s} of puntuar(D,q)){const v=s-menos,a=m.get(D.en[i]);if(!a||v>a.s)m.set(D.en[i],{en:D.en[i],idioma:D.idi[i],s:v})}
     const o=[...m.values()].sort((a,b)=>b.s-a.s);if(!o.length)return null;
     // Con tan pocas letras, un parecido parcial es casualidad
-    if(p.join('').length<6&&o[0].s<.99)return null;
+    if(p.join('').length<6&&o[0].s<.99&&!(p.join('').length>3&&o[0].s>=.85))return null;
     return {...o[0],dudoso:o[0].s<.99&&!!o[1]&&o[0].s-o[1].s<.06};
   }
   // Todos los nombres de una carta a partir del inglés
   async function de(en){const D=await listo();return D?D.t.filter((_,i)=>D.en[i]===en):[]}
   return {listo,mejor,de};
-})();
+};
+const nombres=crearNombres('nombres.json'),fichas=crearNombres('fichas.json');

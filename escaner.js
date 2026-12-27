@@ -16,12 +16,14 @@ function edicionValida(t,sets){
 // Pie de carta: "123/281 R" + "DMU • ES" (2014-2022) o "R 0123" + "MKM • EN" (desde 2023)
 function leerPie(txt,sets){
   const ls_=txt.toUpperCase().split('\n').map(l=>l.trim()).filter(Boolean);
-  let num='',set='',lang='',ano=0,total=0;
+  let num='',set='',lang='',ano=0,total=0,ficha=false;
   for(const l of ls_){
     const legal=/WIZ|COAST|©|\(C\)/.test(l),y=[...l.matchAll(/(19[89]\d|20[0-4]\d)(?!\s*\/)/g)].map(m=>+m[1]);
     if(legal&&y.length)ano=Math.max(...y);
+    // Las fichas llevan una T en el lugar de la rareza
+    if(/^\W?T\s*[0-9OQ]{4}\b/.test(l)||/^[0-9OQILS]{2,4}(\s*\/\s*[0-9OQILSB]{2,4})?\s+T\b/.test(l))ficha=true;
     if(!num){
-      const m=l.match(/([0-9OQDILSBZ|]{1,4})\s*\/\s*[0-9OQDILSBZ|]{2,4}(?![0-9])/)||l.match(/(?:^|\s)[CURMLTSP]\s+([0-9OQDILSBZ|]{3,4})\b/)||l.match(/^[CURMLTSP]\s*([0-9OQDILSBZ|]{4})\b/)||(!legal&&l.match(/(?:^|\s)(\d{3,4})$/));
+      const m=l.match(/([0-9OQDILSBZ|]{1,4})\s*\/\s*[0-9OQDILSBZ|]{2,4}(?![0-9])/)||l.match(/(?:^|\s)[CURMLTSP]\s+([0-9OQDILSBZ|]{3,4})\b/)||l.match(/^[CURMLTSP]\s*([0-9OQDILSBZ|]{4})\b/)||l.match(/^(\d{3})\s+T\b/)||(!legal&&l.match(/(?:^|\s)(?!(?:19[89]|20[0-4])\d$)(\d{3,4})$/));
       if(m&&/\d/.test(m[1])){const n=parseInt(aNumero(m[1]),10);if(n>0)num=String(n);const d=l.match(/\/\s*([0-9OQDILSBZ|]{2,4})(?![0-9])/);if(num&&d)total=parseInt(aNumero(d[1]),10)||0}
     }
     if(!set){
@@ -31,7 +33,7 @@ function leerPie(txt,sets){
   }
   // Sin idioma legible, solo vale un código al principio de la línea y seguido de un separador
   if(!set)for(const l of ls_){const m=l.match(/^([A-Z0-9]{3})\s*[^A-Z0-9\s]/);if(!set&&m&&/[A-Z]/.test(m[1])&&sets.has(m[1].toLowerCase()))set=m[1].toLowerCase()}
-  return {num,set,lang,ano,total};
+  return {num,set,lang,ano,total,ficha};
 }
 function limpiarNombre(t){
   const l=t.split('\n').map(x=>x.replace(/[^\p{L}\p{N}'’,\- ]+/gu,' ').replace(/\s+/g,' ').trim()).sort((a,b)=>b.length-a.length)[0]||'';
@@ -56,9 +58,9 @@ function casi(a,b){
   return Math.max(a.length,b.length)-i-j<=1;
 }
 // Con la carta ya conocida, el pie solo tiene que distinguir entre sus ediciones: valen también las pistas incompletas
-function elegir(eds,pie,sets){
-  const p=eds.map(e=>({e,v:(pie.set===e.set?3:0)+(pie.num?pie.num===e.num?3:casi(pie.num,e.num)?1.5:0:0)+(pie.total&&sets.get(e.set)===pie.total?2.5:0)+(pie.ano&&+e.sal.slice(0,4)===pie.ano?2:0),o:normal(e)?1:0})).sort((a,b)=>b.v-a.v||b.o-a.o);
-  return {f:p[0].e,claro:p.length===1||p[0].v>=3&&p[0].v-p[1].v>=1.2||p[0].v>=2&&p[1].v===0};
+function elegir(eds,pie,sets,bueno=normal){
+  const p=eds.map(e=>({e,v:(pie.set===e.set?3:0)+(pie.num?pie.num===e.num?3:casi(pie.num,e.num)?1.5:0:0)+(pie.total&&sets.get(e.set)?.n===pie.total?2.5:0)+(pie.set&&pie.set!==e.set&&sets.get(pie.set)?.sal===e.sal?1.5:0)+(pie.ano&&+e.sal.slice(0,4)===pie.ano?2:0),o:bueno(e)?1:0})).sort((a,b)=>b.v-a.v||b.o-a.o);
+  return {f:p[0].e,v:p[0].v,claro:p.length===1||p[0].v>=3&&p[0].v-p[1].v>=1.2||p[0].v>=2&&p[1].v===0};
 }
 // seguro: edición confirmada. revisar: la carta es esa, pero la edición puede ser otra.
 async function identificar(nombre,pie,sets,m){
@@ -82,7 +84,7 @@ async function identificar(nombre,pie,sets,m){
   if(!oid&&(!m||m.s<.72)){
     // Carta que no está en la lista local (muy nueva) o título leído a medias
     const c=await sf('/cards/named?fuzzy='+encodeURIComponent(nombre));
-    if(c){
+    if(c&&!/token|emblem/.test(c.layout)){
       const o=c.oracle_id||c.card_faces?.[0]?.oracle_id,s=Math.max(...[c.name,...c.name.split(' // ')].map(n=>parecido(nombre,n)));
       if(s>=.7){sim=s;oid=o;idioma=pie.lang||'en'}
       else{
@@ -102,6 +104,29 @@ async function identificar(nombre,pie,sets,m){
     if(q.length)({f,claro}=elegir(q,pie,sets));
   }
   return {f,idioma,seguro:claro&&sim>=(pie.duda?.98:.85)};
+}
+
+// Fichas: en Scryfall están en ediciones propias, con una "t" delante del código que llevan impreso
+async function identificarFicha({nombre,k,pie,tipo},sets){
+  const set=pie.set?(sets.has('t'+pie.set)?'t'+pie.set:pie.set):'',idioma=pie.lang||(k?.idioma==='en'?'en':ls.get('escaner',{}).idioma||'es');
+  // Si el total impreso no cuadra, puede ser de la edición hermana (las de Dominaria unida ponen DMC)
+  const total=sets.get(set)?.n;
+  if(set&&pie.num&&!(pie.total&&total&&pie.total!==total)){
+    const f=await porNumero(set,pie.num);
+    if(f){
+      let ok=false;
+      for(const n of f.n.split(' // '))if(k?.en===n||(await fichas.de(n)).some(x=>parecido(nombre,x)>=.6||parecido(tipo.sub,x)>=.6))ok=true;
+      if(ok)return {f,idioma,seguro:true};
+      if(!k||k.s<.72)return {f,idioma,seguro:pie.ficha&&tipo.ficha&&!!pie.lang};
+    }
+  }
+  if(!(k?.s>=.72)){const t=tipo.sub.length>=3?await fichas.mejor(tipo.sub):null;if(!(t?.s>=.72))return null;k=t}
+  const eds=[];
+  for(let i=1;i<4;i++){const r=await sf(buscarUrl(`(t:token or t:emblem) !"${k.en}" game:paper`,`&unique=prints&order=released&page=${i}`));if(!r)break;eds.push(...await guardarFichas(r.data));if(!r.has_more)break}
+  if(!eds.length)return null;
+  // Mejor la ficha suelta que las de dos caras o las promocionales
+  const {f,claro,v}=elegir(eds,{...pie,set},sets,e=>e.n===k.en&&/^t\w{3}$/.test(e.set));
+  return {f,idioma,seguro:claro&&v>=2&&k.s>=.85};
 }
 
 /* ---------- lector de texto ---------- */
@@ -136,9 +161,18 @@ const ocr=(()=>{
     const ps=(d.blocks||[]).flatMap(b=>b.paragraphs).flatMap(p=>p.lines).map(l=>l.words.filter(w=>w.confidence>=45)).filter(w=>w.length);
     const val=w=>w.reduce((a,x)=>a+x.confidence*x.text.replace(/[^\p{L}]/gu,'').length,0),m=ps.sort((a,b)=>val(b)-val(a))[0]||[];
     const t=limpiarNombre(m.map(w=>w.text).join(' ')),n=t.replace(/[^\p{L}]/gu,'').length;
-    return {t,v:n?val(m):0,c:n?val(m)/m.reduce((a,x)=>a+x.text.replace(/[^\p{L}]/gu,'').length,0):0,n};
+    return {t,x0:m[0]?.bbox?.x0||0,v:n?val(m):0,c:n?val(m)/m.reduce((a,x)=>a+x.text.replace(/[^\p{L}]/gu,'').length,0):0,n};
   }
-  const leerTitulo=async(carta,y,al,psm,claro)=>{const n=titulo(await texto(franja(carta,.055,y,.73,al,Math.round(1120*al),claro),psm)),m=n.t.length>=3?await nombres.mejor(n.t):null;return {...n,m,p:m?m.s:n.c/200}};
+  const leerTitulo=async(carta,y,al,psm,claro,x=.055,an=.73)=>{
+    const tira=franja(carta,x,y,an,al,Math.round(1120*al),claro),n=titulo(await texto(tira,psm)),l=n.t.length>=3,m=l?await nombres.mejor(n.t):null,k=l?await fichas.mejor(n.t):null;
+    return {...n,m,k,centrado:x+an*Math.max(0,n.x0-20)/(tira.width-40)>.2,p:Math.max(m?.s||0,k?.s||0)||n.c/200};
+  };
+  // En las fichas la línea de tipo puede estar a distintas alturas: "Criatura ficha — Trasgo", "Token Artifact — Clue"
+  async function leerTipo(carta){
+    const ls_=(await texto(franja(carta,.05,.53,.82,.36,480),6)).text.split('\n');
+    for(const l of ls_)if(/\b(ficha|token|emblema?)\b/i.test(l))return {ficha:true,sub:limpiarNombre((l.split(/\s[—–-]+\s?|[—–]/)[1]||''))};
+    return {ficha:false,sub:''};
+  }
   // Prueba las posiciones posibles de la carta hasta que el título coincide con una carta que existe
   // Lee el pie de la carta. En un montón asoman los pies de las cartas de debajo: solo vale el que corresponde al título leído.
   async function leerPies(vistas,m,sets,titulo){
@@ -147,7 +181,7 @@ const ocr=(()=>{
       if(n++>=10)return resto||leerPie('',sets);
       const p=leerPie((await texto(franja(c,x,y,an,al,alto),6)).text,sets);
       if(p.set&&p.num){
-        if(!m||m.s<.86)return p;
+        if(!m||m.s<.86||p.ficha)return p;
         const f=await porNumero(p.set,p.num).catch(()=>null);
         const en=f?.n.split(' // ')[0];if(en===m.en)return p;
         // Título leído a medias que casualmente es el nombre de otra carta
@@ -165,26 +199,51 @@ const ocr=(()=>{
       const qs=vision.buscar(foto),pos=[];
       for(const q of qs.slice(0,2))pos.push(q,vision.ampliar(q,.045,.04,.045,.085));
       pos.push(...qs.slice(2));if(zona)pos.push(zona);
-      let mejor=null;const vistas=[];
-      const prueba=async(carta,q,...a)=>{const r=await leerTitulo(carta,...a);if(!mejor||r.p>mejor.p)mejor={...r,carta,q};return mejor.p>=.86};
+      let mejor=null;const vistas=[],tipos=new Map;
+      // Muchas fichas se llaman como parte del nombre de una carta ("Ángel"): hace falta otra señal de que lo es
+      const esFicha=async c=>{
+        if(!tipos.has(c)){const t=await leerTipo(c),p=leerPie((await texto(franja(c,.03,.920,.48,.065,130),6)).text,await listaEdiciones());tipos.set(c,{...t,pie:p,si:t.ficha||p.ficha})}
+        return tipos.get(c).si;
+      };
+      const prueba=async(carta,q,...a)=>{const r=await leerTitulo(carta,...a);if(!mejor||r.p>mejor.p)mejor={...r,carta,q};if(r.m?.s>=.86&&r.m.s>(r.k?.s||0))return true;return Math.max(r.k?.s||0,r.m?.s||0)>=.86&&(await esFicha(carta)||r.centrado||r.m?.s>=.86)};
       let ok=false;
       for(const q of pos){const c=vision.enderezar(foto,q);vistas.push([c,q]);if(ok=await prueba(c,q,.038,.068,7))break}
       if(!ok)busca:for(const a of [[.046,.052,7],[.036,.060,7,true],[.005,.135,6]])for(const [c,q] of vistas.slice(0,3))if(ok=await prueba(c,q,...a))break busca;
+      // El título de las fichas va centrado y ocupa todo el ancho
+      if(!ok)for(const [c,q] of vistas.slice(0,4)){
+        if(await esFicha(c)){for(const a of [[.036,.070,7,false,.06,.88],[.036,.070,7,true,.06,.88],[.020,.105,6,false,.05,.90]])if(await prueba(c,q,...a))break;ok=true;mejor.carta=c;mejor.q=q;break}
+      }
       // Quizá la carta está del revés
       if(!ok&&(!mejor||mejor.p<.72))for(const [c,q] of vistas.slice(0,2))if(await prueba(vision.girar180(c),q,.038,.068,7))break;
       const {carta,q,t,m}=mejor;
+      const tf=tipos.get(carta);
+      if((tf?.si||mejor.centrado&&mejor.k?.s>=.86)&&!(m?.s>=.86&&m.s>(mejor.k?.s||0)&&!tf?.pie.ficha)){
+        const sets=await listaEdiciones();let pie=tf?.pie||leerPie('',sets);
+        for(const z of pos){if(pie.set&&pie.num)break;const p=leerPie((await texto(franja(vistas.find(v=>v[1]===z)?.[0]||vision.enderezar(foto,z),.03,.915,.48,.072,140),6)).text,sets);if(p.set&&p.num||!pie.set&&!pie.num)pie={...p,ficha:p.ficha||pie.ficha}}
+        // En las fichas antiguas el número y el año van en la línea del artista
+        if(!pie.set&&!pie.num){const p=leerPie((await texto(franja(carta,.04,.925,.70,.055,130),6)).text,sets);if(p.num||p.ano)pie={...p,ficha:pie.ficha}}
+        return {ficha:true,pie,tipo:tf||{ficha:false,sub:''},nombre:t,m,k:mejor.k,carta,q,vista:qs.length>0};
+      }
       // El título y el pie no siempre se leen bien con el mismo recorte
       const otras=pos.filter(z=>z!==q).slice(0,4).map(z=>()=>vistas.find(v=>v[1]===z)?.[0]||vision.enderezar(foto,z)),sets=await listaEdiciones();
       let pie=await leerPies([carta],m,sets,t);
       // En las cartas antiguas el número y el año van centrados
       if(!pie.set&&!pie.num&&!pie.ano)pie=leerPie((await texto(franja(carta,.06,.905,.88,.07,150),6)).text,sets);
       if(!(pie.set&&pie.num)&&!pie.ano&&!(pie.num&&pie.total)){const mas=await leerPies(otras.map(f=>f()),m,sets,t);if(mas.set&&mas.num||!pie.set&&!pie.num)pie=mas}
-      return {pie,nombre:t,m,carta,q,vista:qs.length>0};
+      return {ficha:pie.ficha,tipo:tf||{ficha:false,sub:''},pie,nombre:t,m,k:mejor.k,carta,q,vista:qs.length>0};
     });
     cola=p.catch(()=>{});return p;
   }
   return {listo,leer};
 })();
+
+async function reconocer(l,sets){
+  if(l.ficha)return identificarFicha(l,sets);
+  const r=await identificar(l.nombre,l.pie,sets,l.m);
+  // Fichas antiguas, sin la palabra "ficha" ni la T: si no es ninguna carta, se prueba como ficha
+  if(!r&&l.k?.s>=.86){const f=await identificarFicha({...l,tipo:{ficha:false,sub:''}},sets);return f&&{...f,seguro:false}}
+  return r;
+}
 
 /* ---------- cámara ---------- */
 const escaner=(()=>{
@@ -273,8 +332,8 @@ const escaner=(()=>{
     Object.assign(l,{e:'leyendo',texto:'Leyendo…'});pintarLeidas();
     const sigue=()=>t===turno&&leidas.includes(l);
     try{
-      const [{pie,nombre,m,carta,q,vista},sets]=await Promise.all([ocr.leer(foto,zg),listaEdiciones()]);
-      const r=await identificar(nombre,pie,sets,m);
+      const [lectura,sets]=await Promise.all([ocr.leer(foto,zg),listaEdiciones()]),{nombre,m,carta,q,vista}=lectura;
+      const r=await reconocer(lectura,sets);
       if(!leidas.includes(l))return;
       l.leido=nombre;
       if(!r){
@@ -348,7 +407,7 @@ const escaner=(()=>{
       listaEdiciones().catch(()=>{});
       await ocr.listo();
       if(!flujo)return;
-      nombres.listo();zona=null;contorno(null);
+      nombres.listo();fichas.listo();zona=null;contorno(null);
       previo=null;quieto=0;armado=true;ultima=null;cambio=false;tMov=tArm=Date.now();clearInterval(reloj);reloj=setInterval(vigilar,120);
       estado(o.auto?'Pon una carta delante de la cámara':'Coloca una carta y pulsa Capturar');
       for(const b of document.querySelectorAll('[data-cam]'))b.hidden=false;
